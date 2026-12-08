@@ -1,0 +1,7 @@
+# Dipakai saat API berjalan di Apache (XAMPP). Teruskan Authorization header dan semua request ke index.php
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} ^(.*)
+RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L]
