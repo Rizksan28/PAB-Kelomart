@@ -5,14 +5,21 @@ CREATE DATABASE IF NOT EXISTS kelomart CHARACTER SET utf8mb4 COLLATE utf8mb4_uni
 USE kelomart;
 
 SET FOREIGN_KEY_CHECKS = 0;
-DROP TABLE IF EXISTS order_items, orders, product_options, products, categories, api_tokens, users;
+DROP TABLE IF EXISTS notifications, order_items, orders, product_options, products, categories, api_tokens, users;
 SET FOREIGN_KEY_CHECKS = 1;
 
 CREATE TABLE users (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
   email VARCHAR(120) NOT NULL UNIQUE,
-  password_hash VARCHAR(255) NOT NULL,
+  password_hash VARCHAR(255) NULL,
+  google_sub VARCHAR(64) NULL UNIQUE,
+  phone VARCHAR(20) NULL,
+  address VARCHAR(255) NULL,
+  avatar_path VARCHAR(255) NULL,
+  pin_hash VARCHAR(255) NULL,
+  pin_failed TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  pin_locked_until DATETIME NULL,
   role ENUM('admin','customer') NOT NULL DEFAULT 'customer',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
@@ -62,9 +69,15 @@ CREATE TABLE orders (
   total_price INT UNSIGNED NOT NULL,
   status ENUM('menunggu','diproses','siap_diambil','selesai','dibatalkan') NOT NULL DEFAULT 'menunggu',
   note VARCHAR(255) NULL,
-  delivery_method ENUM('ambil_di_toko','gosend') NOT NULL DEFAULT 'ambil_di_toko',
+  delivery_method ENUM('ambil_di_toko','kurir') NOT NULL DEFAULT 'ambil_di_toko',
   delivery_address VARCHAR(255) NULL,
   delivery_phone VARCHAR(20) NULL,
+  payment_method ENUM('tunai','xendit') NOT NULL DEFAULT 'tunai',
+  payment_status ENUM('belum_bayar','menunggu_pembayaran','lunas','gagal') NOT NULL DEFAULT 'belum_bayar',
+  payment_type VARCHAR(40) NULL,
+  payment_id VARCHAR(100) NULL,
+  payment_url VARCHAR(255) NULL,
+  paid_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
@@ -83,11 +96,24 @@ CREATE TABLE order_items (
   CONSTRAINT fk_items_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+CREATE TABLE notifications (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  type ENUM('order_created','order_status','order_new','order_cancelled','low_stock','payment_paid') NOT NULL,
+  title VARCHAR(120) NOT NULL,
+  body VARCHAR(255) NOT NULL,
+  order_id INT UNSIGNED NULL,
+  is_read TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_notif_user (user_id, is_read, id),
+  CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- ---------- Seed ----------
--- admin@kelomart.test / admin123  |  budi@kelomart.test / customer123
-INSERT INTO users (name, email, password_hash, role) VALUES
-('Pemilik Toko', 'admin@kelomart.test', '$2y$10$Y/PDXaFYtHvDfrBK3pT.g.4T4V.MFlEP8LBZ46wbN2z6SZ4Z2egO.', 'admin'),
-('Budi Santoso', 'budi@kelomart.test', '$2y$10$d2hrtFqsAwkU4h1jRn2Mj.DFz54zItDTN/zHC3wYzYMxnvlp0jUbG', 'customer');
+-- admin@kelomart.test / admin123  |  budi@kelomart.test / customer123  |  PIN default: 123456
+INSERT INTO users (name, email, password_hash, phone, address, pin_hash, role) VALUES
+('Pemilik Toko', 'admin@kelomart.test', '$2y$10$Y/PDXaFYtHvDfrBK3pT.g.4T4V.MFlEP8LBZ46wbN2z6SZ4Z2egO.', '081200000001', 'Jl. Merdeka No. 1, Toko KeloMart', '$2a$10$LOBapH.8vbMT.am9kHt2meqWKH.tp0/ZNjbTW8cucQAahLGIso2by', 'admin'),
+('Budi Santoso', 'budi@kelomart.test', '$2y$10$d2hrtFqsAwkU4h1jRn2Mj.DFz54zItDTN/zHC3wYzYMxnvlp0jUbG', '081234567890', 'Jl. Melati No. 12, RT 02/03, Kel. Sukamaju', '$2a$10$LOBapH.8vbMT.am9kHt2meqWKH.tp0/ZNjbTW8cucQAahLGIso2by', 'customer');
 
 INSERT INTO categories (name) VALUES
 ('Snack & Makanan Ringan'), ('Minuman Kemasan'), ('Bahan Masakan'),

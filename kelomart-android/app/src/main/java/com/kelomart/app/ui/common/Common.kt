@@ -1,47 +1,33 @@
 package com.kelomart.app.ui.common
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.ShoppingBasket
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.ui.platform.LocalContext
-import coil.compose.AsyncImage
 import com.kelomart.app.KeloApp
-import com.kelomart.app.data.OrderStatus
+import com.kelomart.app.ui.components.ErrorState
+import com.kelomart.app.ui.components.ListSkeleton
+import com.kelomart.app.ui.theme.KeloColors
+import java.io.ByteArrayOutputStream
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -59,7 +45,7 @@ fun rupiah(value: Int): String {
 
 /** "2026-12-07 22:08:46" menjadi "07/12/2026 22:08". */
 fun prettyDate(raw: String): String {
-    val m = Regex("""(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?""").find(raw) ?: return raw
+    val m = Regex("""(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?""").find(raw) ?: return raw
     val (y, mo, d, t) = m.destructured
     return "$d/$mo/$y" + if (t.isNotEmpty()) " $t" else ""
 }
@@ -74,113 +60,56 @@ inline fun <reified VM : ViewModel> appViewModel(key: String? = null, crossinlin
     })
 }
 
+/** Menampilkan UiState: skeleton loading, error (dengan tombol coba lagi), atau konten. */
 @Composable
-fun LoadingBox(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-}
-
-@Composable
-fun ErrorBox(message: String, onRetry: (() -> Unit)?, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.error)
-        if (onRetry != null) {
-            Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) { Text("Coba lagi") }
-        }
-    }
-}
-
-@Composable
-fun EmptyBox(message: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(Icons.Filled.ShoppingBasket, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(48.dp))
-        Text(message, color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-    }
-}
-
-/** Menampilkan UiState: loading, error (dengan tombol coba lagi), atau konten. */
-@Composable
-fun <T> StateContent(state: UiState<T>, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
+fun <T> StateContent(
+    state: UiState<T>,
+    onRetry: () -> Unit,
+    loadingContent: @Composable () -> Unit = { ListSkeleton() },
+    content: @Composable (T) -> Unit
+) {
     when (state) {
-        is UiState.Loading -> LoadingBox()
-        is UiState.Error -> ErrorBox(state.message, onRetry)
+        is UiState.Loading -> loadingContent()
+        is UiState.Error -> ErrorState(state.message, onRetry)
         is UiState.Success -> content(state.data)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun KeloTopBar(title: String, actions: @Composable () -> Unit = {}, navigationIcon: @Composable () -> Unit = {}) {
-    TopAppBar(
-        title = { Text(title, fontWeight = FontWeight.SemiBold) },
-        navigationIcon = navigationIcon,
-        actions = { actions() },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            titleContentColor = Color.White,
-            navigationIconContentColor = Color.White,
-            actionIconContentColor = Color.White
-        )
-    )
-}
-
-@Composable
-fun ProductImage(url: String?, modifier: Modifier = Modifier) {
-    Box(
-        modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center
-    ) {
-        if (url != null) {
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else {
-            Icon(Icons.Filled.ShoppingBasket, null, tint = MaterialTheme.colorScheme.outline)
-        }
-    }
-}
-
-@Composable
-fun QtyStepper(value: Int, onChange: (Int) -> Unit, min: Int = 1, max: Int = 99) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(
-            onClick = { if (value > min) onChange(value - 1) },
-            enabled = value > min,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(),
-            modifier = Modifier.size(32.dp)
-        ) { Icon(Icons.Filled.Remove, "Kurangi") }
-        Text(value.toString(), modifier = Modifier.padding(horizontal = 14.dp), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        IconButton(
-            onClick = { if (value < max) onChange(value + 1) },
-            enabled = value < max,
-            colors = IconButtonDefaults.filledTonalIconButtonColors(),
-            modifier = Modifier.size(32.dp)
-        ) { Icon(Icons.Filled.Add, "Tambah") }
-    }
-}
-
-@Composable
-fun StatusChip(status: String, method: String? = null) {
-    val (bg, fg) = when (status) {
-        OrderStatus.MENUNGGU -> Color(0xFFFFEBC2) to Color(0xFF7A5200)
-        OrderStatus.DIPROSES -> Color(0xFFD6E8FF) to Color(0xFF0D4A94)
-        OrderStatus.SIAP -> Color(0xFFD7F2E2) to Color(0xFF0F5A33)
-        OrderStatus.SELESAI -> Color(0xFFE3E3E3) to Color(0xFF333333)
-        else -> Color(0xFFFFDAD6) to Color(0xFF8C1D18)
-    }
-    Box(Modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Text(OrderStatus.label(status, method), color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
 fun FormError(text: String?) {
     if (text != null) {
-        Text(text, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ErrorOutline,
+                contentDescription = null,
+                tint = KeloColors.Danger,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(text, color = KeloColors.Danger, style = MaterialTheme.typography.bodySmall)
+        }
     }
+}
+
+/** Kompres gambar galeri ke JPEG maksimal 1024px agar aman di bawah batas 2 MB server. */
+fun compressImageUri(context: Context, uri: Uri): ByteArray? = try {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    bmp?.let {
+        val scale = 1024f / maxOf(it.width, it.height)
+        val out = if (scale < 1f) {
+            Bitmap.createScaledBitmap(it, (it.width * scale).toInt(), (it.height * scale).toInt(), true)
+        } else it
+        ByteArrayOutputStream().also { s -> out.compress(Bitmap.CompressFormat.JPEG, 85, s) }.toByteArray()
+    }
+} catch (_: Exception) {
+    null
 }

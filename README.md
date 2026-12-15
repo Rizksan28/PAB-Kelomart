@@ -5,51 +5,48 @@ Aplikasi Android untuk toko kelontong: pelanggan melihat katalog dan memesan pro
 | Bagian | Teknologi |
 | --- | --- |
 | Android | Kotlin, Jetpack Compose, MVVM, Retrofit, Coil |
-| Web service | PHP 8 (tanpa framework), PDO, REST API JSON |
+| Web service | Go (Gin), REST API JSON |
 | Database | MySQL / MariaDB |
-| Autentikasi | Token Bearer, password di-hash bcrypt |
+| Autentikasi | Token Bearer, Google Sign-In, PIN 6-digit & password di-hash bcrypt |
 
 ```
 KeloMart/
-  kelomart-api/       REST API PHP + database + koleksi Postman
-  kelomart-api-go/    REST API versi Go (Gin), kontrak sama dengan versi PHP
+  kelomart-api-go/    REST API Go (Gin) + database + skrip uji
   kelomart-android/   Proyek Android Studio
 ```
 
 ## Fitur
 
-**Pelanggan:** registrasi dan login, katalog grid 2 kolom dengan foto produk, pencarian dan filter kategori, tambah cepat ke keranjang, detail produk, pilihan rasa dan ukuran gelas untuk minuman racikan, keranjang, checkout dengan pilihan ambil di toko atau GoSend (alamat dan nomor HP penerima), pelacakan status pesanan, pembatalan pesanan yang masih menunggu.
+**Pelanggan:** onboarding, login email atau Google Sign-In, isi profil & foto, buat/ubah/reset PIN transaksi 6 digit, katalog grid 2 kolom dengan foto produk & produk terlaris, pencarian dan filter kategori, tambah cepat ke keranjang, detail produk, pilihan rasa dan ukuran gelas untuk minuman racikan, keranjang, checkout (Ambil di toko atau Kirim via Kurir dengan prefill alamat/HP profil + konfirmasi PIN), simulasi pembayaran online via **Xendit (Test Mode)** atau tunai, inbox notifikasi status pesanan, pelacakan status pesanan, pembatalan pesanan yang masih menunggu.
 
-**Admin / pemilik toko:** dashboard (omzet harian, transaksi, pesanan menunggu, stok menipis, produk terlaris), CRUD produk dengan unggah foto dan varian, CRUD kategori, ketersediaan produk, pengelolaan pesanan lewat alur status, laporan penjualan per periode.
+**Admin / pemilik toko:** dashboard (omzet harian, grafik 7 hari, transaksi, pesanan menunggu, stok menipis, produk terlaris), notifikasi pesanan baru & stok menipis, CRUD produk dengan unggah foto dan varian, CRUD kategori, ketersediaan produk, pengelolaan pesanan lewat alur status (pembatalan butuh PIN), laporan penjualan per periode.
 
-Alur status pesanan: Menunggu Konfirmasi, Diproses, Siap Diambil (atau Siap Dikirim untuk GoSend), Selesai. Ongkir GoSend dibayar pelanggan sesuai tarif aplikasi GoSend dan tidak masuk total pesanan. Pesanan dapat dibatalkan sebelum selesai.
+Alur status pesanan: Menunggu Konfirmasi, Diproses, Siap Diambil (atau Siap Dikirim untuk Kurir), Selesai. Ongkir kurir dibayar terpisah saat barang tiba dan tidak masuk total pesanan. Pesanan dapat dibatalkan sebelum selesai.
 
 ## Menjalankan backend
 
-Prasyarat: PHP 8.1 atau lebih baru (ekstensi pdo_mysql dan fileinfo aktif) dan MySQL. XAMPP sudah mencakup keduanya.
+Prasyarat: Go 1.21+ dan MySQL (XAMPP).
 
 1. Nyalakan MySQL (XAMPP Control Panel).
 2. Import database:
    ```
-   mysql -u root < kelomart-api/database/kelomart.sql
+   mysql -u root < kelomart-api-go/database/kelomart.sql
    ```
    atau lewat phpMyAdmin: Import, pilih file `kelomart.sql`.
-3. Jalankan server dari folder `kelomart-api`:
+3. Jalankan server dari folder `kelomart-api-go`:
    ```
-   php -S 0.0.0.0:8000 -t public public/index.php
+   go run .
    ```
 4. Cek `http://localhost:8000/` harus menampilkan `API berjalan`.
 
-Konfigurasi database memakai environment variable (default cocok untuk XAMPP): `DB_HOST=127.0.0.1`, `DB_PORT=3306`, `DB_NAME=kelomart`, `DB_USER=root`, `DB_PASS=` (kosong).
-
-Memakai Apache XAMPP: letakkan folder `kelomart-api` di `htdocs`, arahkan akses ke folder `public` (file `.htaccess` sudah disediakan), lalu sesuaikan `BASE_URL` di Android.
+Konfigurasi database memakai environment variable (default cocok untuk XAMPP): `DB_HOST=127.0.0.1`, `DB_PORT=3306`, `DB_NAME=kelomart`, `DB_USER=root`, `DB_PASS=` (kosong), serta `GOOGLE_CLIENT_ID=` untuk Google Sign-In. Bisa juga diletakkan di `kelomart-api-go/.env`.
 
 Akun contoh:
 
-| Peran | Email | Password |
-| --- | --- | --- |
-| Admin | admin@kelomart.test | admin123 |
-| Customer | budi@kelomart.test | customer123 |
+| Peran | Email | Password | PIN |
+| --- | --- | --- | --- |
+| Admin | admin@kelomart.test | admin123 | 123456 |
+| Customer | budi@kelomart.test | customer123 | 123456 |
 
 Ganti kedua password ini sebelum dipakai di luar demo.
 
@@ -68,28 +65,39 @@ Semua respons memakai bentuk seragam: `{"success": true, "message": "...", "data
 | Method | Path | Fungsi | Akses |
 | --- | --- | --- | --- |
 | POST | /api/auth/register | Daftar (selalu customer) | Publik |
-| POST | /api/auth/login | Login, mengembalikan token | Publik |
+| POST | /api/auth/login | Login email + password | Publik |
+| POST | /api/auth/google | Login / daftar via Google ID Token | Publik |
 | POST | /api/auth/logout | Cabut token | Login |
 | GET | /api/auth/me | Profil pengguna | Login |
+| PUT | /api/auth/profile | Ubah nama, no. HP, alamat default | Login |
+| POST | /api/auth/avatar | Unggah foto profil (multipart, field `avatar`) | Login |
+| PUT | /api/auth/pin | Buat atau ubah PIN 6 digit | Login |
+| POST | /api/auth/pin/reset | Reset PIN via password / Google | Login |
 | GET | /api/categories | Daftar kategori | Login |
 | POST | /api/categories | Tambah kategori | Admin |
 | PUT | /api/categories/{id} | Ubah nama kategori | Admin |
 | DELETE | /api/categories/{id} | Hapus kategori (jika kosong) | Admin |
 | GET | /api/products?search=&category_id=&available= | Daftar produk dengan pencarian | Login |
+| GET | /api/products/best-selling?limit= | Produk terlaris | Login |
 | GET | /api/products/{id} | Detail produk dan varian | Login |
 | GET | /api/products/low-stock | Produk stok menipis | Admin |
 | POST | /api/products | Tambah produk | Admin |
 | PUT | /api/products/{id} | Ubah produk, ketersediaan, varian | Admin |
 | DELETE | /api/products/{id} | Hapus produk | Admin |
 | POST | /api/products/{id}/image | Unggah foto (multipart, field `image`) | Admin |
-| POST | /api/orders | Buat pesanan | Customer |
+| POST | /api/orders | Buat pesanan (wajib `pin`, mendukung `kurir` & `xendit`) | Customer |
 | GET | /api/orders?status=&date= | Daftar pesanan (milik sendiri atau semua) | Login |
 | GET | /api/orders/{id} | Detail pesanan | Login |
-| PUT | /api/orders/{id}/status | Ubah status pesanan | Login (aturan di bawah) |
+| PUT | /api/orders/{id}/status | Ubah status pesanan (batal admin wajib `pin`) | Login |
+| POST | /api/orders/{id}/payment-sync | Sinkronisasi status invoice Xendit (Test Mode) | Login |
+| POST | /api/payments/xendit-webhook | Webhook notifikasi Xendit (`x-callback-token`) | Publik (Xendit) |
+| GET | /api/notifications?limit= | Daftar notifikasi & jumlah belum dibaca | Login |
+| PUT | /api/notifications/{id}/read | Tandai notifikasi dibaca | Login |
+| PUT | /api/notifications/read-all | Tandai semua notifikasi dibaca | Login |
 | GET | /api/reports/dashboard | Ringkasan dashboard | Admin |
 | GET | /api/reports/sales?from=&to= | Laporan penjualan per periode | Admin |
 
-Total 21 endpoint (GET, POST, PUT, DELETE), melampaui syarat minimal 12.
+Total 30 endpoint (GET, POST, PUT, DELETE).
 
 ## Aturan bisnis penting
 

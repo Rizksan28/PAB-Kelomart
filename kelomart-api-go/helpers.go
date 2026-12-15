@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-sql-driver/mysql"
 )
 
 const (
@@ -97,11 +96,6 @@ func cors() gin.HandlerFunc {
 		}
 		c.Next()
 	}
-}
-
-func isMySQLError(err error, number uint16) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && me.Number == number
 }
 
 // ---------- Input ----------
@@ -207,10 +201,48 @@ func baseURL(c *gin.Context) string {
 // ---------- Autentikasi token ----------
 
 type User struct {
-	ID    int    `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	Role  string `json:"role"`
+	ID              int     `json:"id"`
+	Name            string  `json:"name"`
+	Email           string  `json:"email"`
+	Role            string  `json:"role"`
+	Phone           *string `json:"phone"`
+	Address         *string `json:"address"`
+	AvatarURL       *string `json:"avatar_url"`
+	HasPin          bool    `json:"has_pin"`
+	HasPassword     bool    `json:"has_password"`
+	ProfileComplete bool    `json:"profile_complete"`
+}
+
+const userSelect = `SELECT id, name, email, role, phone, address, avatar_path,
+	(pin_hash IS NOT NULL AND pin_hash <> '') AS has_pin,
+	(password_hash IS NOT NULL AND password_hash <> '') AS has_password
+	FROM users`
+
+func scanUser(c *gin.Context, r rowScanner) (User, error) {
+	var u User
+	var phone, addr, avatar sql.NullString
+	err := r.Scan(&u.ID, &u.Name, &u.Email, &u.Role, &phone, &addr, &avatar, &u.HasPin, &u.HasPassword)
+	if err != nil {
+		return u, err
+	}
+	if phone.Valid && phone.String != "" {
+		u.Phone = &phone.String
+	}
+	if addr.Valid && addr.String != "" {
+		u.Address = &addr.String
+	}
+	if avatar.Valid && avatar.String != "" {
+		url := publicImageURL(baseURL(c), avatar.String)
+		u.AvatarURL = &url
+	}
+	u.ProfileComplete = strings.TrimSpace(u.Name) != "" && u.Phone != nil
+	return u, nil
+}
+
+func loadUser(c *gin.Context, id int) User {
+	u, err := scanUser(c, dbQueryRow(db, userSelect+" WHERE id = ?", id))
+	must(err)
+	return u
 }
 
 var bearerRe = regexp.MustCompile(`(?i)^Bearer\s+(\S+)$`)
@@ -233,8 +265,8 @@ func issueToken(userID int) string {
 	_, err := rand.Read(b)
 	must(err)
 	token := hex.EncodeToString(b)
-	_, err = db.Exec(
-		"INSERT INTO api_tokens (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))",
+	_, err = dbExec(db,
+		"INSERT INTO api_tokens (user_id, token_hash, expires_at) VALUES (?, ?, "+sqlNowPlusDays("?")+")",
 		userID, hashToken(token), tokenTTLDays)
 	must(err)
 	return token
@@ -246,12 +278,13 @@ func auth(c *gin.Context, role string) User {
 	if token == "" {
 		fail(http.StatusUnauthorized, "Token tidak ditemukan, silakan login")
 	}
-	var u User
-	err := db.QueryRow(
-		`SELECT u.id, u.name, u.email, u.role FROM api_tokens t
+	u, err := scanUser(c, dbQueryRow(db,
+		`SELECT u.id, u.name, u.email, u.role, u.phone, u.address, u.avatar_path,
+		        (u.pin_hash IS NOT NULL AND u.pin_hash <> '') AS has_pin,
+		        (u.password_hash IS NOT NULL AND u.password_hash <> '') AS has_password
+		 FROM api_tokens t
 		 JOIN users u ON u.id = t.user_id
-		 WHERE t.token_hash = ? AND t.expires_at > NOW()`, hashToken(token)).
-		Scan(&u.ID, &u.Name, &u.Email, &u.Role)
+		 WHERE t.token_hash = ? AND t.expires_at > NOW()`, hashToken(token)))
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(http.StatusUnauthorized, "Token tidak valid atau kedaluwarsa")
 	}
