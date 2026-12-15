@@ -1,3 +1,6 @@
 kelomart-api-go.exe
 kelomart-api-go
+kelomart-api.exe
+.env
 uploads/product_*
+uploads/avatar_*

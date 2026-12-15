@@ -3,9 +3,9 @@ package com.kelomart.app.ui.admin
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kelomart.app.data.ApiException
-import com.kelomart.app.data.BestSeller
 import com.kelomart.app.data.Category
 import com.kelomart.app.data.Dashboard
+import com.kelomart.app.data.DayRow
 import com.kelomart.app.data.OptionRequest
 import com.kelomart.app.data.Product
 import com.kelomart.app.data.ProductRequest
@@ -20,27 +20,52 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 // ---------------- Dashboard ----------------
 
-data class DashboardData(val summary: Dashboard, val lowStock: List<Product>)
+data class DashboardData(
+    val summary: Dashboard,
+    val lowStock: List<Product>,
+    val weeklyDays: List<DayRow>
+)
 
 class DashboardViewModel(private val repo: Repository) : ViewModel() {
     private val _state = MutableStateFlow<UiState<DashboardData>>(UiState.Loading)
     val state: StateFlow<UiState<DashboardData>> = _state.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     init { load() }
 
-    fun load() {
-        _state.value = UiState.Loading
+    fun load(refresh: Boolean = false) {
+        if (refresh) _isRefreshing.value = true
+        else if (_state.value !is UiState.Success) _state.value = UiState.Loading
+
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        val to = fmt.format(cal.time)
+        cal.add(Calendar.DAY_OF_YEAR, -6)
+        val from = fmt.format(cal.time)
+
         viewModelScope.launch {
             val summary = repo.dashboard()
             val low = repo.lowStock()
+            val weekly = repo.sales(from, to)
             val err = summary.exceptionOrNull() ?: low.exceptionOrNull()
-            _state.value = if (err != null) UiState.Error(err.message ?: "Gagal memuat dashboard")
-            else UiState.Success(DashboardData(summary.getOrThrow(), low.getOrThrow()))
+            _state.value = if (err != null) {
+                UiState.Error(err.message ?: "Gagal memuat dashboard")
+            } else {
+                UiState.Success(
+                    DashboardData(
+                        summary = summary.getOrThrow(),
+                        lowStock = low.getOrThrow(),
+                        weeklyDays = weekly.getOrNull()?.days ?: emptyList()
+                    )
+                )
+            }
+            _isRefreshing.value = false
         }
     }
 }
@@ -57,6 +82,9 @@ class AdminProductsViewModel(private val repo: Repository) : ViewModel() {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     private var searchJob: Job? = null
 
     init { load() }
@@ -66,15 +94,18 @@ class AdminProductsViewModel(private val repo: Repository) : ViewModel() {
     fun onQueryChange(q: String) {
         _query.value = q
         searchJob?.cancel()
-        searchJob = viewModelScope.launch { delay(350); load(showLoading = false) }
+        searchJob = viewModelScope.launch { delay(320); load(showLoading = false) }
     }
 
-    fun load(showLoading: Boolean = true) {
-        if (showLoading) _products.value = UiState.Loading
+    fun load(showLoading: Boolean = true, refresh: Boolean = false) {
+        if (refresh) _isRefreshing.value = true
+        else if (showLoading) _products.value = UiState.Loading
+
         viewModelScope.launch {
             repo.products(_query.value, null)
                 .onSuccess { _products.value = UiState.Success(it) }
                 .onFailure { _products.value = UiState.Error(it.message ?: "Gagal memuat produk") }
+            _isRefreshing.value = false
         }
     }
 
@@ -114,7 +145,6 @@ class ProductFormViewModel(private val repo: Repository, private val productId: 
     private val _categories = MutableStateFlow<List<Category>>(emptyList())
     val categories: StateFlow<List<Category>> = _categories.asStateFlow()
 
-    /** Produk yang sedang diedit (null saat tambah baru). */
     private val _existing = MutableStateFlow<UiState<Product?>>(if (productId == null) UiState.Success(null) else UiState.Loading)
     val existing: StateFlow<UiState<Product?>> = _existing.asStateFlow()
 
@@ -226,11 +256,14 @@ class ReportsViewModel(private val repo: Repository) : ViewModel() {
     private val _range = MutableStateFlow(ReportRange.WEEK)
     val range: StateFlow<ReportRange> = _range.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     init { load(ReportRange.WEEK) }
 
-    fun load(range: ReportRange = _range.value) {
+    fun load(range: ReportRange = _range.value, refresh: Boolean = false) {
         _range.value = range
-        _state.value = UiState.Loading
+        if (refresh) _isRefreshing.value = true else _state.value = UiState.Loading
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val cal = Calendar.getInstance()
         val to = fmt.format(cal.time)
@@ -240,6 +273,7 @@ class ReportsViewModel(private val repo: Repository) : ViewModel() {
             repo.sales(from, to)
                 .onSuccess { _state.value = UiState.Success(it) }
                 .onFailure { _state.value = UiState.Error(it.message ?: "Gagal memuat laporan") }
+            _isRefreshing.value = false
         }
     }
 }

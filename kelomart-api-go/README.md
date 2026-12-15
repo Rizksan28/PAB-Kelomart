@@ -1,12 +1,12 @@
 # KeloMart API (Go)
 
-Backend KeloMart versi Go (Gin + MySQL). Kontrak API sama persis dengan versi PHP di folder `kelomart-api`, jadi aplikasi Android tidak perlu diubah.
+Backend KeloMart versi Go (Gin + MySQL). Kontrak REST API lengkap untuk aplikasi Android KeloMart.
 
 ## Persiapan
 
 1. Install Go 1.21 atau lebih baru (https://go.dev/dl/), lalu buka terminal baru dan cek dengan `go version`.
 2. Nyalakan MySQL di XAMPP.
-3. Import `database/kelomart.sql` lewat phpMyAdmin. Jika database lama sudah ada dan datanya mau dipertahankan, cukup jalankan `database/migrate_delivery.sql` (menambah kolom metode pengambilan dan memasang foto produk bawaan).
+3. Import `database/kelomart.sql` lewat phpMyAdmin. Jika database lama sudah ada dan datanya mau dipertahankan, jalankan `database/migrate_v2.sql` (menambah kolom Google Sign-In, profil, PIN transaksi, dan tabel notifikasi).
 
 ## Menjalankan
 
@@ -16,7 +16,7 @@ go mod tidy     # sekali saja, mengunduh dependensi
 go run .
 ```
 
-Server berjalan di `http://localhost:8000`. Hentikan server PHP dulu (Ctrl+C) karena port-nya sama.
+Server berjalan di `http://localhost:8000`.
 
 ## Konfigurasi (opsional, lewat environment variable)
 
@@ -29,6 +29,12 @@ Server berjalan di `http://localhost:8000`. Hentikan server PHP dulu (Ctrl+C) ka
 | DB_PASS | (kosong) |
 | PORT | 8000 |
 | UPLOAD_DIR | uploads |
+| GOOGLE_CLIENT_ID | (kosong, wajib untuk Login Google) |
+| DATABASE_URL | (kosong; isi URI PostgreSQL Supabase untuk mode cloud) |
+| SUPABASE_URL | (kosong; URL project Supabase untuk Storage) |
+| SUPABASE_SERVICE_ROLE_KEY | (kosong; Service Role Key untuk upload ke bucket) |
+| XENDIT_SECRET_KEY | (kosong; Secret API Key Xendit Test Mode) |
+| XENDIT_CALLBACK_TOKEN | (opsional; Callback verification token Xendit webhook) |
 
 Contoh PowerShell jika MySQL memakai password:
 
@@ -38,8 +44,8 @@ $env:DB_PASS="rahasia"; go run .
 
 ## Akun uji
 
-- Admin: admin@kelomart.test / admin123
-- Pelanggan: budi@kelomart.test / customer123
+- Admin: admin@kelomart.test / admin123 (PIN: 123456)
+- Pelanggan: budi@kelomart.test / customer123 (PIN: 123456)
 
 ## Pengujian
 
@@ -56,7 +62,7 @@ Koleksi Postman ada di `postman/`.
 Saat membuat pesanan, kirim `delivery_method`:
 
 - `ambil_di_toko` (default): pelanggan mengambil sendiri di toko.
-- `gosend`: wajib mengirim `delivery_address` (10 sampai 255 karakter) dan `delivery_phone` (nomor HP Indonesia). Ongkir GoSend dibayar pelanggan sesuai tarif aplikasi GoSend, tidak masuk `total_price`.
+- `kurir` (alias `gosend` tetap diterima): wajib mengirim `delivery_address` (10 sampai 255 karakter) dan `delivery_phone` (nomor HP Indonesia). Ongkir kurir dibayar terpisah, tidak masuk `total_price`.
 
 ## Foto produk
 
@@ -64,6 +70,6 @@ Foto bawaan ada di `uploads/seed_*.jpg` dan sudah terpasang di seed database. Un
 
 ## Struktur
 
-- `main.go` koneksi database, router, file statis `/uploads`
+- `main.go` koneksi database, router, `.env` loader, file statis `/uploads`
 - `helpers.go` respons JSON seragam, validasi, autentikasi token
-- `auth.go`, `catalog.go`, `orders.go`, `reports.go` endpoint sesuai domainnya
+- `auth.go`, `pin.go`, `notifications.go`, `catalog.go`, `orders.go`, `reports.go` endpoint sesuai domainnya

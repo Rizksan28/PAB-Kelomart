@@ -1,11 +1,12 @@
 package com.kelomart.app.ui.admin
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,27 +15,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -55,42 +58,34 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.kelomart.app.data.Product
 import com.kelomart.app.ui.common.FormError
-import com.kelomart.app.ui.common.KeloTopBar
 import com.kelomart.app.ui.common.StateContent
 import com.kelomart.app.ui.common.appViewModel
+import com.kelomart.app.ui.common.compressImageUri
+import com.kelomart.app.ui.components.KeloButton
+import com.kelomart.app.ui.components.KeloButtonVariant
+import com.kelomart.app.ui.components.KeloTextField
+import com.kelomart.app.ui.components.KeloTopBar
+import com.kelomart.app.ui.theme.KeloColors
+import com.kelomart.app.ui.theme.KeloRadius
+import com.kelomart.app.ui.theme.KeloSpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-
-/** Baca gambar dari galeri, perkecil maksimal 1024 px dan kompres JPEG agar jauh di bawah batas 2 MB server. */
-private fun loadImageBytes(context: Context, uri: Uri): ByteArray? = try {
-    val resolver = context.contentResolver
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    var sample = 1
-    while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-    val bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-    bmp?.let {
-        val scale = 1024f / maxOf(it.width, it.height)
-        val out = if (scale < 1f) Bitmap.createScaledBitmap(it, (it.width * scale).toInt(), (it.height * scale).toInt(), true) else it
-        ByteArrayOutputStream().also { s -> out.compress(Bitmap.CompressFormat.JPEG, 85, s) }.toByteArray()
-    }
-} catch (e: Exception) {
-    null
-}
 
 @Composable
 fun ProductFormScreen(productId: Int?, onDone: () -> Unit, onBack: () -> Unit) {
     val vm = appViewModel { ProductFormViewModel(it.repo, productId) }
     val existing by vm.existing.collectAsStateWithLifecycle()
 
-    Scaffold(topBar = {
-        KeloTopBar(if (productId == null) "Tambah Produk" else "Ubah Produk", navigationIcon = {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
-        })
-    }) { pad ->
+    Scaffold(
+        containerColor = KeloColors.Paper,
+        topBar = {
+            KeloTopBar(
+                title = if (productId == null) "Tambah Produk" else "Ubah Produk",
+                onBack = onBack
+            )
+        }
+    ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             StateContent(existing, onRetry = vm::load) { product ->
                 ProductFormContent(vm, product, onDone)
@@ -120,100 +115,222 @@ private fun ProductFormContent(vm: ProductFormViewModel, product: Product?, onDo
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) pickedUri = uri }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) pickedUri = uri
+    }
     val fields = (save as? SaveState.Error)?.fields ?: emptyMap()
 
     LaunchedEffect(save) { if (save is SaveState.Saved) onDone() }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        // Foto produk
-        Box(
-            Modifier.fillMaxWidth().height(160.dp),
-            contentAlignment = Alignment.Center
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = KeloSpace.Screen, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Photo card
+        Surface(
+            shape = RoundedCornerShape(KeloRadius.Card),
+            color = KeloColors.Lavender50,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            val model: Any? = pickedUri ?: product?.imageUrl
-            if (model != null) {
-                AsyncImage(model = model, contentDescription = "Foto produk", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            } else {
-                Icon(Icons.Filled.AddPhotoAlternate, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(56.dp))
+            Column(Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(KeloColors.Paper),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val model: Any? = pickedUri ?: product?.imageUrl
+                    if (model != null) {
+                        AsyncImage(
+                            model = model,
+                            contentDescription = "Foto produk",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(Icons.Filled.AddPhotoAlternate, null, tint = KeloColors.Ink30, modifier = Modifier.size(56.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                KeloButton(
+                    text = if (pickedUri != null || product?.imageUrl != null) "Ganti Foto Produk" else "Pilih Foto dari Galeri",
+                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    variant = KeloButtonVariant.Secondary,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
-        OutlinedButton(onClick = { picker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (hasPhoto(pickedUri, product)) "Ganti foto" else "Pilih foto dari galeri")
-        }
-        Spacer(Modifier.height(12.dp))
 
-        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama produk") }, singleLine = true, isError = fields.containsKey("name"), modifier = Modifier.fillMaxWidth())
-        FormError(fields["name"])
-
-        Spacer(Modifier.height(8.dp))
-        Text("Kategori", fontWeight = FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth().horizontalScrollRow(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            categories.forEach { c ->
-                FilterChip(selected = categoryId == c.id, onClick = { categoryId = c.id }, label = { Text(c.name) })
+        // Info card
+        Surface(
+            shape = RoundedCornerShape(KeloRadius.Card),
+            color = KeloColors.Paper,
+            border = BorderStroke(1.dp, KeloColors.Lavender)
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Informasi Produk", style = MaterialTheme.typography.titleSmall, color = KeloColors.Ink)
+                KeloTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = "Nama produk",
+                    error = fields["name"]
+                )
+                Text("Kategori", style = MaterialTheme.typography.labelLarge, color = KeloColors.Ink70)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    categories.forEach { c ->
+                        FilterChip(
+                            selected = categoryId == c.id,
+                            onClick = { categoryId = c.id },
+                            label = { Text(c.name) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = KeloColors.Red50,
+                                selectedLabelColor = KeloColors.Red600
+                            )
+                        )
+                    }
+                }
+                FormError(fields["category_id"])
+                KeloTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = "Deskripsi (opsional)",
+                    singleLine = false,
+                    minLines = 2
+                )
             }
         }
-        FormError(fields["category_id"])
 
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) {
-                OutlinedTextField(value = price, onValueChange = { price = it.filter(Char::isDigit) }, label = { Text("Harga (Rp)") }, singleLine = true, isError = fields.containsKey("price"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                FormError(fields["price"])
+        // Price & stock card
+        Surface(
+            shape = RoundedCornerShape(KeloRadius.Card),
+            color = KeloColors.Paper,
+            border = BorderStroke(1.dp, KeloColors.Lavender)
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Harga & Stok", style = MaterialTheme.typography.titleSmall, color = KeloColors.Ink)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KeloTextField(
+                        value = price,
+                        onValueChange = { price = it.filter(Char::isDigit) },
+                        label = "Harga (Rp)",
+                        error = fields["price"],
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    KeloTextField(
+                        value = stock,
+                        onValueChange = { stock = it.filter(Char::isDigit) },
+                        label = "Stok",
+                        error = fields["stock"],
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                KeloTextField(
+                    value = stockMin,
+                    onValueChange = { stockMin = it.filter(Char::isDigit) },
+                    label = "Batas stok menipis",
+                    error = fields["stock_min"],
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tersedia untuk dipesan", Modifier.weight(1f), fontWeight = FontWeight.Medium, color = KeloColors.Ink)
+                    Switch(
+                        checked = available,
+                        onCheckedChange = { available = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = KeloColors.Paper, checkedTrackColor = KeloColors.Red500)
+                    )
+                }
             }
-            Column(Modifier.weight(1f)) {
-                OutlinedTextField(value = stock, onValueChange = { stock = it.filter(Char::isDigit) }, label = { Text("Stok") }, singleLine = true, isError = fields.containsKey("stock"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                FormError(fields["stock"])
+        }
+
+        // Variants card
+        Surface(
+            shape = RoundedCornerShape(KeloRadius.Card),
+            color = KeloColors.Paper,
+            border = BorderStroke(1.dp, KeloColors.Lavender)
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Varian (Opsional)", style = MaterialTheme.typography.titleSmall, color = KeloColors.Ink)
+                Text(
+                    "Untuk minuman racikan: tambahkan pilihan rasa dan ukuran gelas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KeloColors.Ink50
+                )
+                options.forEachIndexed { i, o ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = o.type == "rasa",
+                            onClick = { options[i] = o.copy(type = if (o.type == "rasa") "ukuran" else "rasa") },
+                            label = { Text(if (o.type == "rasa") "Rasa" else "Ukuran") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = KeloColors.Red50,
+                                selectedLabelColor = KeloColors.Red600
+                            )
+                        )
+                        KeloTextField(
+                            value = o.name,
+                            onValueChange = { options[i] = o.copy(name = it) },
+                            label = "Nama",
+                            modifier = Modifier.weight(1f)
+                        )
+                        KeloTextField(
+                            value = o.extraPrice,
+                            onValueChange = { options[i] = o.copy(extraPrice = it.filter(Char::isDigit)) },
+                            label = "+Rp",
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(0.75f)
+                        )
+                        IconButton(
+                            onClick = { options.removeAt(i) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Hapus varian", tint = KeloColors.Danger)
+                        }
+                    }
+                }
+                FormError(fields["options"])
+                KeloButton(
+                    text = "Tambah Varian",
+                    onClick = { options.add(OptionDraft("rasa", "", "0")) },
+                    variant = KeloButtonVariant.Ghost,
+                    leadingIcon = Icons.Filled.Add,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = stockMin, onValueChange = { stockMin = it.filter(Char::isDigit) }, label = { Text("Batas stok menipis") }, singleLine = true, isError = fields.containsKey("stock_min"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-        FormError(fields["stock_min"])
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Deskripsi (opsional)") }, minLines = 2, modifier = Modifier.fillMaxWidth())
 
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Tersedia untuk dipesan", Modifier.weight(1f))
-            Switch(checked = available, onCheckedChange = { available = it })
-        }
+        (save as? SaveState.Error)?.let { FormError(it.message) }
 
-        // Varian (rasa dan ukuran), terutama untuk minuman racikan
-        Text("Varian (opsional)", fontWeight = FontWeight.SemiBold)
-        Text("Untuk minuman racikan: tambahkan pilihan rasa dan ukuran gelas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-        options.forEachIndexed { i, o ->
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = o.type == "rasa", onClick = { options[i] = o.copy(type = if (o.type == "rasa") "ukuran" else "rasa") }, label = { Text(if (o.type == "rasa") "Rasa" else "Ukuran") })
-                OutlinedTextField(value = o.name, onValueChange = { options[i] = o.copy(name = it) }, label = { Text("Nama") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = o.extraPrice, onValueChange = { options[i] = o.copy(extraPrice = it.filter(Char::isDigit)) }, label = { Text("+Rp") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(0.7f))
-                IconButton(onClick = { options.removeAt(i) }) { Icon(Icons.Filled.Close, "Hapus varian") }
-            }
-        }
-        FormError(fields["options"])
-        OutlinedButton(onClick = { options.add(OptionDraft("rasa", "", "0")) }, modifier = Modifier.padding(top = 8.dp)) {
-            Icon(Icons.Filled.Add, null)
-            Text("Tambah varian")
-        }
-
-        (save as? SaveState.Error)?.let { Spacer(Modifier.height(8.dp)); FormError(it.message) }
-        Spacer(Modifier.height(16.dp))
-        Button(
+        KeloButton(
+            text = "Simpan Produk",
             onClick = {
                 scope.launch {
                     val uri = pickedUri
-                    val bytes = if (uri != null) withContext(Dispatchers.IO) { loadImageBytes(context, uri) } else null
-                    vm.submit(name, categoryId, price, stock, stockMin, description, available, options.toList(), bytes, if (bytes != null) "image/jpeg" else null)
+                    val bytes = if (uri != null) withContext(Dispatchers.IO) { compressImageUri(context, uri) } else null
+                    vm.submit(
+                        name, categoryId, price, stock, stockMin, description, available,
+                        options.toList(), bytes, if (bytes != null) "image/jpeg" else null
+                    )
                 }
             },
-            enabled = save !is SaveState.Saving,
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            if (save is SaveState.Saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-            else Text("Simpan")
-        }
+            loading = save is SaveState.Saving,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
     }
 }
-
-private fun hasPhoto(picked: Uri?, product: Product?): Boolean = picked != null || product?.imageUrl != null
-
-@Composable
-private fun Modifier.horizontalScrollRow(): Modifier = this.then(Modifier.horizontalScroll(rememberScrollState()))

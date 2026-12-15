@@ -9,7 +9,18 @@ data class ApiResponse<T>(
     val data: T?
 )
 
-data class User(val id: Int, val name: String, val email: String, val role: String) {
+data class User(
+    val id: Int,
+    val name: String,
+    val email: String,
+    val role: String,
+    val phone: String? = null,
+    val address: String? = null,
+    @SerializedName("avatar_url") val avatarUrl: String? = null,
+    @SerializedName("has_pin") val hasPin: Boolean = false,
+    @SerializedName("has_password") val hasPassword: Boolean = true,
+    @SerializedName("profile_complete") val profileComplete: Boolean = false
+) {
     val isAdmin get() = role == "admin"
 }
 
@@ -66,12 +77,33 @@ data class Order(
     @SerializedName("delivery_method") val deliveryMethod: String? = null,
     @SerializedName("delivery_address") val deliveryAddress: String? = null,
     @SerializedName("delivery_phone") val deliveryPhone: String? = null,
+    @SerializedName("payment_method") val paymentMethod: String = PaymentMethod.TUNAI,
+    @SerializedName("payment_status") val paymentStatus: String = PaymentStatus.BELUM_BAYAR,
+    @SerializedName("payment_type") val paymentType: String? = null,
+    @SerializedName("payment_id") val paymentId: String? = null,
+    @SerializedName("payment_url") val paymentUrl: String? = null,
+    @SerializedName("paid_at") val paidAt: String? = null,
     @SerializedName("created_at") val createdAt: String,
     @SerializedName("item_count") val itemCount: Int,
     val items: List<OrderItem>? = null
 ) {
-    val isGoSend: Boolean get() = deliveryMethod == DeliveryMethod.GOSEND
+    val isCourier: Boolean get() = deliveryMethod == DeliveryMethod.KURIR || deliveryMethod == "gosend"
 }
+
+data class AppNotification(
+    val id: Int,
+    val type: String,
+    val title: String,
+    val body: String,
+    @SerializedName("order_id") val orderId: Int?,
+    @SerializedName("is_read") val isRead: Boolean,
+    @SerializedName("created_at") val createdAt: String
+)
+
+data class NotificationsResponse(
+    val items: List<AppNotification>,
+    @SerializedName("unread_count") val unreadCount: Int
+)
 
 data class BestSeller(
     @SerializedName("product_id") val productId: Int,
@@ -104,8 +136,20 @@ data class SalesReport(
 
 data class LoginRequest(val email: String, val password: String)
 data class RegisterRequest(val name: String, val email: String, val password: String)
+data class GoogleLoginRequest(@SerializedName("id_token") val idToken: String)
+data class ProfileRequest(val name: String, val phone: String, val address: String?)
+data class PinUpdateRequest(val pin: String, @SerializedName("current_pin") val currentPin: String? = null)
+data class PinResetRequest(
+    @SerializedName("new_pin") val newPin: String,
+    val password: String? = null,
+    @SerializedName("id_token") val idToken: String? = null
+)
 data class NameRequest(val name: String)
-data class StatusRequest(val status: String)
+data class StatusRequest(val status: String, val pin: String? = null)
+data class PaySimulateRequest(
+    val result: String,
+    @SerializedName("payment_channel") val paymentChannel: String? = null
+)
 
 data class OptionRequest(
     val type: String,
@@ -137,15 +181,38 @@ data class OrderRequest(
     val note: String?,
     @SerializedName("delivery_method") val deliveryMethod: String = DeliveryMethod.TOKO,
     @SerializedName("delivery_address") val deliveryAddress: String? = null,
-    @SerializedName("delivery_phone") val deliveryPhone: String? = null
+    @SerializedName("delivery_phone") val deliveryPhone: String? = null,
+    @SerializedName("payment_method") val paymentMethod: String = PaymentMethod.TUNAI,
+    val pin: String
 )
 
 /** Cara pesanan sampai ke pelanggan. */
 object DeliveryMethod {
     const val TOKO = "ambil_di_toko"
-    const val GOSEND = "gosend"
+    const val KURIR = "kurir"
 
-    fun label(m: String?) = if (m == GOSEND) "GoSend" else "Ambil di toko"
+    fun label(m: String?) = if (m == KURIR || m == "gosend") "Kurir" else "Ambil di toko"
+}
+
+object PaymentMethod {
+    const val TUNAI = "tunai"
+    const val XENDIT = "xendit"
+
+    fun label(m: String?) = if (m == XENDIT || m == "midtrans") "Xendit Online" else "Tunai / Bayar di Tempat"
+}
+
+object PaymentStatus {
+    const val BELUM_BAYAR = "belum_bayar"
+    const val MENUNGGU = "menunggu_pembayaran"
+    const val LUNAS = "lunas"
+    const val GAGAL = "gagal"
+
+    fun label(s: String?, method: String? = null) = when (s) {
+        LUNAS -> "Lunas"
+        MENUNGGU -> "Menunggu Pembayaran"
+        GAGAL -> "Pembayaran Gagal"
+        else -> if (method == PaymentMethod.XENDIT || method == "midtrans") "Belum Dibayar" else "Bayar di Tempat"
+    }
 }
 
 object OrderStatus {
@@ -160,7 +227,7 @@ object OrderStatus {
     fun label(s: String, method: String? = null) = when (s) {
         MENUNGGU -> "Menunggu Konfirmasi"
         DIPROSES -> "Diproses"
-        SIAP -> if (method == DeliveryMethod.GOSEND) "Siap Dikirim" else "Siap Diambil"
+        SIAP -> if (method == DeliveryMethod.KURIR || method == "gosend") "Siap Dikirim" else "Siap Diambil"
         SELESAI -> "Selesai"
         BATAL -> "Dibatalkan"
         else -> s
@@ -175,11 +242,11 @@ object OrderStatus {
     }
 
     fun nextLabel(s: String, method: String? = null): String {
-        val gosend = method == DeliveryMethod.GOSEND
+        val courier = method == DeliveryMethod.KURIR || method == "gosend"
         return when (s) {
-            MENUNGGU -> "Terima dan Proses"
-            DIPROSES -> if (gosend) "Siap Dikirim (pesan GoSend)" else "Tandai Siap Diambil"
-            SIAP -> if (gosend) "Tandai Terkirim" else "Tandai Selesai"
+            MENUNGGU -> "Terima & Proses"
+            DIPROSES -> if (courier) "Siap Dikirim (Kurir)" else "Tandai Siap Diambil"
+            SIAP -> if (courier) "Tandai Terkirim" else "Tandai Selesai"
             else -> ""
         }
     }

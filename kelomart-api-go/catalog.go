@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -59,7 +61,7 @@ func scanProduct(c *gin.Context, r rowScanner) (Product, error) {
 	}
 	p.IsLowStock = p.Stock <= p.StockMin
 	if imagePath.Valid && imagePath.String != "" {
-		u := baseURL(c) + "/uploads/" + imagePath.String
+		u := publicImageURL(baseURL(c), imagePath.String)
 		p.ImageURL = &u
 	}
 	p.Options = []Option{}
@@ -78,7 +80,7 @@ func attachOptions(products []Product) {
 		args = append(args, p.ID)
 		ph = append(ph, "?")
 	}
-	rows, err := db.Query("SELECT id, product_id, type, name, extra_price FROM product_options WHERE product_id IN ("+
+	rows, err := dbQuery(db, "SELECT id, product_id, type, name, extra_price FROM product_options WHERE product_id IN ("+
 		strings.Join(ph, ",")+") ORDER BY type, id", args...)
 	must(err)
 	defer rows.Close()
@@ -93,7 +95,7 @@ func attachOptions(products []Product) {
 }
 
 func findProduct(c *gin.Context, id int) Product {
-	p, err := scanProduct(c, db.QueryRow(productSelect+" WHERE p.id = ?", id))
+	p, err := scanProduct(c, dbQueryRow(db, productSelect+" WHERE p.id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(http.StatusNotFound, "Produk tidak ditemukan")
 	}
@@ -104,7 +106,7 @@ func findProduct(c *gin.Context, id int) Product {
 }
 
 func listProducts(c *gin.Context, where string, args []any, order string, withOptions bool) []Product {
-	rows, err := db.Query(productSelect+where+order, args...)
+	rows, err := dbQuery(db, productSelect+where+order, args...)
 	must(err)
 	defer rows.Close()
 	out := []Product{}
@@ -155,7 +157,7 @@ func validatedProductFields(in map[string]any, partial bool) *productFields {
 	if v, present := in["category_id"]; present && v != nil {
 		cid := intIn(in, "category_id", 1)
 		var x int
-		err := db.QueryRow("SELECT id FROM categories WHERE id = ?", cid).Scan(&x)
+		err := dbQueryRow(db, "SELECT id FROM categories WHERE id = ?", cid).Scan(&x)
 		if errors.Is(err, sql.ErrNoRows) {
 			validationFail("category_id", "Kategori tidak ditemukan")
 		}
@@ -179,11 +181,7 @@ func validatedProductFields(in map[string]any, partial bool) *productFields {
 		}
 	}
 	if v, present := in["is_available"]; present && v != nil {
-		b := 0
-		if toBool(v) {
-			b = 1
-		}
-		f.set("is_available", b)
+		f.set("is_available", toBool(v))
 	}
 	return f
 }
@@ -193,7 +191,7 @@ func saveOptions(tx *sql.Tx, productID int, raw any) {
 	if !isList {
 		return
 	}
-	_, err := tx.Exec("DELETE FROM product_options WHERE product_id = ?", productID)
+	_, err := dbExec(tx, "DELETE FROM product_options WHERE product_id = ?", productID)
 	must(err)
 	for _, item := range list {
 		o, _ := item.(map[string]any)
@@ -206,7 +204,7 @@ func saveOptions(tx *sql.Tx, productID int, raw any) {
 		if extra < 0 {
 			extra = 0
 		}
-		_, err := tx.Exec("INSERT INTO product_options (product_id, type, name, extra_price) VALUES (?, ?, ?, ?)",
+		_, err := dbExec(tx, "INSERT INTO product_options (product_id, type, name, extra_price) VALUES (?, ?, ?, ?)",
 			productID, typ, name, extra)
 		must(err)
 	}
@@ -237,8 +235,7 @@ func uploadsDir() string {
 func registerCatalogRoutes(api *gin.RouterGroup) {
 	// ---------- Kategori ----------
 	api.GET("/categories", func(c *gin.Context) {
-		auth(c, "")
-		rows, err := db.Query(`SELECT c.id, c.name, COUNT(p.id) FROM categories c
+		rows, err := dbQuery(db, `SELECT c.id, c.name, COUNT(p.id) FROM categories c
 			LEFT JOIN products p ON p.category_id = c.id GROUP BY c.id, c.name ORDER BY c.id`)
 		must(err)
 		defer rows.Close()
@@ -262,12 +259,11 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 		in := input(c)
 		requireFields(in, "name")
 		name := strings.TrimSpace(asString(in["name"]))
-		res, err := db.Exec("INSERT INTO categories (name) VALUES (?)", name)
-		if isMySQLError(err, 1062) {
+		id, err := dbInsertID(db, "INSERT INTO categories (name) VALUES (?)", name)
+		if isUniqueErr(err) {
 			fail(http.StatusConflict, "Nama kategori sudah ada", map[string]string{"name": "Nama kategori sudah ada"})
 		}
 		must(err)
-		id, _ := res.LastInsertId()
 		created(c, gin.H{"id": id, "name": name}, "Kategori ditambahkan")
 	})
 
@@ -277,8 +273,8 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 		in := input(c)
 		requireFields(in, "name")
 		name := strings.TrimSpace(asString(in["name"]))
-		_, err := db.Exec("UPDATE categories SET name = ? WHERE id = ?", name, id)
-		if isMySQLError(err, 1062) {
+		_, err := dbExec(db, "UPDATE categories SET name = ? WHERE id = ?", name, id)
+		if isUniqueErr(err) {
 			fail(http.StatusConflict, "Nama kategori sudah ada")
 		}
 		must(err)
@@ -289,11 +285,11 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 		auth(c, "admin")
 		id := pathID(c)
 		var n int
-		must(db.QueryRow("SELECT COUNT(*) FROM products WHERE category_id = ?", id).Scan(&n))
+		must(dbQueryRow(db, "SELECT COUNT(*) FROM products WHERE category_id = ?", id).Scan(&n))
 		if n > 0 {
 			fail(http.StatusConflict, "Kategori masih dipakai produk, pindahkan atau hapus produknya dahulu")
 		}
-		res, err := db.Exec("DELETE FROM categories WHERE id = ?", id)
+		res, err := dbExec(db, "DELETE FROM categories WHERE id = ?", id)
 		must(err)
 		if aff, _ := res.RowsAffected(); aff == 0 {
 			fail(http.StatusNotFound, "Kategori tidak ditemukan")
@@ -303,11 +299,10 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 
 	// ---------- Produk ----------
 	api.GET("/products", func(c *gin.Context) {
-		auth(c, "")
 		where := []string{}
 		args := []any{}
 		if s := c.Query("search"); s != "" && s != "0" {
-			where = append(where, "p.name LIKE ?")
+			where = append(where, "LOWER(p.name) LIKE LOWER(?)")
 			args = append(args, "%"+s+"%")
 		}
 		if s := c.Query("category_id"); s != "" && s != "0" {
@@ -316,7 +311,7 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 			args = append(args, n)
 		}
 		if s := c.Query("available"); s != "" && s != "0" {
-			where = append(where, "p.is_available = 1 AND p.stock > 0")
+			where = append(where, "p.is_available = true AND p.stock > 0")
 		}
 		w := ""
 		if len(where) > 0 {
@@ -331,8 +326,39 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 		ok(c, listProducts(c, " WHERE p.stock <= p.stock_min", nil, " ORDER BY p.stock ASC, p.name", false), "OK")
 	})
 
+	api.GET("/products/best-selling", func(c *gin.Context) {
+		limit := 6
+		if q := c.Query("limit"); q != "" {
+			if n, err := strconv.Atoi(q); err == nil && n >= 1 && n <= 20 {
+				limit = n
+			}
+		}
+		rows, err := dbQuery(db,
+			`SELECT p.id, p.category_id, c.name, p.name, p.description, p.price, p.stock,
+			        p.stock_min, p.is_available, p.image_path
+			 FROM order_items i
+			 JOIN orders o ON o.id = i.order_id
+			 JOIN products p ON p.id = i.product_id
+			 JOIN categories c ON c.id = p.category_id
+			 WHERE o.status = 'selesai' AND p.is_available = true AND p.stock > 0
+			 GROUP BY p.id, p.category_id, c.name, p.name, p.description, p.price, p.stock, p.stock_min, p.is_available, p.image_path
+			 ORDER BY SUM(i.quantity) DESC, SUM(i.quantity * i.unit_price) DESC
+			 LIMIT ?`, limit,
+		)
+		must(err)
+		defer rows.Close()
+		out := []Product{}
+		for rows.Next() {
+			p, err := scanProduct(c, rows)
+			must(err)
+			out = append(out, p)
+		}
+		must(rows.Err())
+		attachOptions(out)
+		ok(c, out, "OK")
+	})
+
 	api.GET("/products/:id", func(c *gin.Context) {
-		auth(c, "")
 		ok(c, findProduct(c, pathID(c)), "OK")
 	})
 
@@ -347,16 +373,15 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 			f.set("stock_min", 5)
 		}
 		if !f.has("is_available") {
-			f.set("is_available", 1)
+			f.set("is_available", true)
 		}
 		var id int
 		withTx(func(tx *sql.Tx) {
 			q := "INSERT INTO products (" + strings.Join(f.cols, ",") + ") VALUES (" +
 				strings.TrimSuffix(strings.Repeat("?,", len(f.cols)), ",") + ")"
-			res, err := tx.Exec(q, f.vals...)
+			var err error
+			id, err = dbInsertID(tx, q, f.vals...)
 			must(err)
-			n, _ := res.LastInsertId()
-			id = int(n)
 			saveOptions(tx, id, in["options"])
 		})
 		created(c, findProduct(c, id), "Produk ditambahkan")
@@ -374,7 +399,7 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 				for i, col := range f.cols {
 					sets[i] = col + " = ?"
 				}
-				_, err := tx.Exec("UPDATE products SET "+strings.Join(sets, ", ")+" WHERE id = ?", append(f.vals, id)...)
+				_, err := dbExec(tx, "UPDATE products SET "+strings.Join(sets, ", ")+" WHERE id = ?", append(f.vals, id)...)
 				must(err)
 			}
 			saveOptions(tx, id, in["options"])
@@ -386,18 +411,18 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 		auth(c, "admin")
 		id := pathID(c)
 		prod := findProduct(c, id)
-		_, err := db.Exec("DELETE FROM products WHERE id = ?", id)
+		_, err := dbExec(db, "DELETE FROM products WHERE id = ?", id)
 		if err != nil {
-			if isMySQLError(err, 1451) {
+			if isFKRestrictErr(err) {
 				// Sudah pernah dipesan: jangan hapus, tandai tidak tersedia.
-				_, err2 := db.Exec("UPDATE products SET is_available = 0 WHERE id = ?", id)
+				_, err2 := dbExec(db, "UPDATE products SET is_available = false WHERE id = ?", id)
 				must(err2)
 				ok(c, nil, "Produk sudah punya riwayat pesanan, ditandai tidak tersedia")
 				return
 			}
 			must(err)
 		}
-		if prod.ImageURL != nil {
+		if prod.ImageURL != nil && !strings.HasPrefix(*prod.ImageURL, "http") {
 			_ = os.Remove(filepath.Join(uploadsDir(), filepath.Base(*prod.ImageURL)))
 		}
 		ok(c, nil, "Produk dihapus")
@@ -419,28 +444,28 @@ func registerCatalogRoutes(api *gin.RouterGroup) {
 		f, err := fh.Open()
 		must(err)
 		defer f.Close()
-		head := make([]byte, 512)
-		n, _ := f.Read(head)
-		ext := map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[http.DetectContentType(head[:n])]
+		data, err := io.ReadAll(io.LimitReader(f, maxUploadBytes+1))
+		must(err)
+		mime := http.DetectContentType(data)
+		ext := map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[mime]
 		if ext == "" {
 			validationFail("image", "Format harus JPG, PNG, atau WEBP")
 		}
 
-		dir := uploadsDir()
-		must(os.MkdirAll(dir, 0o775))
 		rnd := make([]byte, 4)
 		_, _ = rand.Read(rnd)
 		name := "product_" + itoa(id) + "_" + hex.EncodeToString(rnd) + "." + ext
-		if err := c.SaveUploadedFile(fh, filepath.Join(dir, name)); err != nil {
+		stored, err := saveUploadFile(name, mime, data)
+		if err != nil {
 			fail(http.StatusInternalServerError, "Gagal menyimpan gambar")
 		}
 
 		var old sql.NullString
-		_ = db.QueryRow("SELECT image_path FROM products WHERE id = ?", id).Scan(&old)
-		_, err = db.Exec("UPDATE products SET image_path = ? WHERE id = ?", name, id)
+		_ = dbQueryRow(db, "SELECT image_path FROM products WHERE id = ?", id).Scan(&old)
+		_, err = dbExec(db, "UPDATE products SET image_path = ? WHERE id = ?", stored, id)
 		must(err)
-		if old.Valid && old.String != "" {
-			_ = os.Remove(filepath.Join(dir, filepath.Base(old.String)))
+		if old.Valid && old.String != "" && !strings.HasPrefix(old.String, "http") {
+			_ = os.Remove(filepath.Join(uploadsDir(), filepath.Base(old.String)))
 		}
 		ok(c, findProduct(c, id), "Gambar diunggah")
 	})

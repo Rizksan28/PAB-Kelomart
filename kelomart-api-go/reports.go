@@ -19,12 +19,12 @@ func bestSelling(from, to string, limit int) []bestSeller {
 		FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.status = 'selesai'`
 	args := []any{}
 	if from != "" && to != "" {
-		q += " AND DATE(o.created_at) BETWEEN ? AND ?"
+		q += " AND " + sqlDate("o.created_at") + " BETWEEN ? AND ?"
 		args = append(args, from, to)
 	}
 	q += " GROUP BY i.product_id, i.product_name ORDER BY SUM(i.quantity) DESC, SUM(i.quantity * i.unit_price) DESC LIMIT ?"
 	args = append(args, limit)
-	rows, err := db.Query(q, args...)
+	rows, err := dbQuery(db, q, args...)
 	must(err)
 	defer rows.Close()
 	out := []bestSeller{}
@@ -41,11 +41,11 @@ func registerReportRoutes(api *gin.RouterGroup) {
 	api.GET("/reports/dashboard", func(c *gin.Context) {
 		auth(c, "admin")
 		var txs, revenue, pending, low, total int
-		must(db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(total_price), 0) FROM orders
-			WHERE status = 'selesai' AND DATE(created_at) = CURDATE()`).Scan(&txs, &revenue))
-		must(db.QueryRow("SELECT COUNT(*) FROM orders WHERE status = 'menunggu'").Scan(&pending))
-		must(db.QueryRow("SELECT COUNT(*) FROM products WHERE stock <= stock_min").Scan(&low))
-		must(db.QueryRow("SELECT COUNT(*) FROM products").Scan(&total))
+		must(dbQueryRow(db, `SELECT COUNT(*), COALESCE(SUM(total_price), 0) FROM orders
+			WHERE status = 'selesai' AND `+sqlDate("created_at")+` = `+sqlToday()).Scan(&txs, &revenue))
+		must(dbQueryRow(db, "SELECT COUNT(*) FROM orders WHERE status = 'menunggu'").Scan(&pending))
+		must(dbQueryRow(db, "SELECT COUNT(*) FROM products WHERE stock <= stock_min").Scan(&low))
+		must(dbQueryRow(db, "SELECT COUNT(*) FROM products").Scan(&total))
 		ok(c, gin.H{
 			"today_revenue":      revenue,
 			"today_transactions": txs,
@@ -69,9 +69,9 @@ func registerReportRoutes(api *gin.RouterGroup) {
 		if from > to {
 			validationFail("from", "Tanggal awal tidak boleh melebihi tanggal akhir")
 		}
-		rows, err := db.Query(`SELECT DATE(created_at), COUNT(*), SUM(total_price) FROM orders
-			WHERE status = 'selesai' AND DATE(created_at) BETWEEN ? AND ?
-			GROUP BY DATE(created_at) ORDER BY DATE(created_at)`, from, to)
+		rows, err := dbQuery(db, `SELECT `+sqlDate("created_at")+`, COUNT(*), SUM(total_price) FROM orders
+			WHERE status = 'selesai' AND `+sqlDate("created_at")+` BETWEEN ? AND ?
+			GROUP BY `+sqlDate("created_at")+` ORDER BY `+sqlDate("created_at"), from, to)
 		must(err)
 		defer rows.Close()
 		type day struct {

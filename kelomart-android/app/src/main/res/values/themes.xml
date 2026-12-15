@@ -1,5 +1,13 @@
 <resources>
-    <style name="Theme.KeloMart" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#0F5A33</item>
+    <style name="Theme.KeloMart" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#FFFFFF</item>
+        <item name="windowSplashScreenIconBackgroundColor">#FDE8EB</item>
+        <item name="postSplashScreenTheme">@style/Theme.KeloMart.PostSplash</item>
+    </style>
+
+    <style name="Theme.KeloMart.PostSplash" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>
