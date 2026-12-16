@@ -13,7 +13,7 @@ val localProps = Properties().apply {
 val googleWebClientId: String =
     localProps.getProperty("googleWebClientId")
         ?: (project.findProperty("googleWebClientId") as String?)
-        ?: ""
+        ?: "804726560156-viik9ng16t282j36mcejv0nbk3j7a2q7.apps.googleusercontent.com"
 
 android {
     namespace = "com.kelomart.app"
@@ -28,7 +28,7 @@ android {
 
         // Alamat server REST API. Harus diakhiri "/".
         // Emulator Android: 10.0.2.2 = localhost laptop. HP fisik: ganti dengan IP laptop.
-        buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:8000/\"")
+        buildConfigField("String", "BASE_URL", "\"https://izcao-115-85-68-22.run.pinggy-free.link/\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
