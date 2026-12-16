@@ -28,7 +28,7 @@ android {
 
         // Alamat server REST API. Harus diakhiri "/".
         // Emulator Android: 10.0.2.2 = localhost laptop. HP fisik: ganti dengan IP laptop.
-        buildConfigField("String", "BASE_URL", "\"https://izcao-115-85-68-22.run.pinggy-free.link/\"")
+        buildConfigField("String", "BASE_URL", "\"https://chat-realistic-introductory-choice.trycloudflare.com/\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
