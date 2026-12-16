@@ -7,6 +7,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.kelomart.app.BuildConfig
 
@@ -34,7 +35,15 @@ object GoogleAuth {
 
         return try {
             val manager = CredentialManager.create(activityContext)
-            val result = manager.getCredential(activityContext, request)
+            val result = try {
+                manager.getCredential(activityContext, request)
+            } catch (_: NoCredentialException) {
+                val fallbackOption = GetSignInWithGoogleOption.Builder(clientId).build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                manager.getCredential(activityContext, fallbackRequest)
+            }
             val cred = result.credential
             if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
